@@ -115,7 +115,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 <button class="go" id="go">出发</button>
 <div class="hint" id="bs"></div>
 <div class="hint" id="stt"></div>
-<button class="chip" id="snd" style="margin-top:10px"></button>
+<button class="chip" id="snd" style="margin-top:10px"></button> <button class="chip" id="mus" style="margin-top:10px"></button>
 <div class="hint">Lái xe: ← →, vuốt ngang hoặc chạm nửa trái/phải màn hình. Bấm thẳng 甲 乙 丙 丁 (hoặc phím A S D F / 1 2 3 4) để chốt đáp án và xem điểm ngay. Chế độ 2 người: P1 (dưới) dùng A S D F, P2 (trên) dùng H J K L. Chế độ không giới hạn: bấm ⏹ Kết thúc để dừng. Hết giờ mà chưa chốt thì tính theo làn xe đang đứng. Cài đặt được tự động lưu.</div>
 </section>
 <section id="end" class="ov" hidden>
@@ -147,11 +147,60 @@ function shuf(a){for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[
 const ST=Array.from({length:50},(_,i)=>[(i*97%100)/100,(i*53%100)/100,.6+(i%3)*.6]);
 const MT=a=>Array.from({length:25},(_,i)=>.5+.5*Math.sin(i*1.7+a)*Math.sin(i*.6+a*2)),M1=MT(1),M2=MT(4);
 let ac;function beep(f,d,ty){if(!sound)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.type=ty||'sine';o.frequency.value=f;g.gain.value=.07;g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+
+/* ===== Nhạc nền (tổng hợp bằng WebAudio, không cần file) ===== */
+let mus=true,mg=null,mTimer=null,mStep=0,mNext=0,mBar=0,mNoise=null;
+const PENT=[0,2,4,7,9],ROOTS=[2,11,7,9];/* gam ngũ cung: D, Bm, G, A */
+function mfreq(semi){return 440*Math.pow(2,(semi-9)/12)}
+function mact(){try{ac=ac||new AudioContext();if(ac.state==='suspended')ac.resume();return ac}catch(e){return null}}
+function mpluck(t,f,vol,dur){const o=ac.createOscillator(),o2=ac.createOscillator(),g=ac.createGain(),lp=ac.createBiquadFilter();o.type='triangle';o2.type='sine';o.frequency.value=f;o2.frequency.value=f*2.003;lp.type='lowpass';lp.frequency.setValueAtTime(3200,t);lp.frequency.exponentialRampToValueAtTime(700,t+dur);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0008,t+dur);o.connect(lp);o2.connect(lp);lp.connect(g);g.connect(mg);o.start(t);o2.start(t);o.stop(t+dur+.05);o2.stop(t+dur+.05)}
+function mbass(t,f,vol,dur){const o=ac.createOscillator(),g=ac.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.02);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g);g.connect(mg);o.start(t);o.stop(t+dur+.05)}
+function mkick(t){const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(140,t);o.frequency.exponentialRampToValueAtTime(42,t+.12);g.gain.setValueAtTime(.5,t);g.gain.exponentialRampToValueAtTime(.001,t+.16);o.connect(g);g.connect(mg);o.start(t);o.stop(t+.2)}
+function mhat(t,vol){if(!mNoise){const b=ac.createBuffer(1,ac.sampleRate*.2,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;mNoise=b}const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=mNoise;f.type='highpass';f.frequency.value=7000;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.05);s.connect(f);f.connect(g);g.connect(mg);s.start(t);s.stop(t+.1)}
+function mstep(t){
+  const play=st==='play'||st==='go'||st==='race';/* đang đua → nhịp nhanh, có trống */
+  const beat=mStep%16,bar=Math.floor(mStep/16)%4,root=ROOTS[bar]+(-12);
+  if(beat===0)mbass(t,mfreq(root-12+12),.5,play?.5:1.6);
+  if(play&&beat%4===0)mkick(t);
+  if(play&&beat%4===2)mhat(t,.05);
+  if(play&&beat%2===1)mhat(t,.025);
+  if(beat===8)mbass(t,mfreq(root+7),.3,.6);
+  /* giai điệu: đi ngẫu nhiên trên thang ngũ cung, nhấn vào phách mạnh */
+  const strong=beat%4===0,dens=play?.62:.4;
+  if(strong||Math.random()<dens){
+    mM+= (Math.random()<.5?-1:1)*(Math.random()<.3?2:1);
+    if(strong&&Math.random()<.5)mM=Math.round(mM/5)*5-(mM%5>2?0:0);
+    mM=Math.max(-3,Math.min(9,mM));
+    const oct=Math.floor(mM/5),deg=((mM%5)+5)%5;
+    const semi=ROOTS[bar]+12+PENT[deg]+12*oct;
+    mpluck(t,mfreq(semi),strong?.2:.13,play?.9:1.5);
+  }
+  mStep++;
+}
+let mM=2;
+function mtick(){
+  if(!mus||!ac||!mg)return;
+  const play=st==='play'||st==='go'||st==='race';
+  const sp=60/(play?124:84)/4;
+  if(mNext<ac.currentTime-.2)mNext=ac.currentTime+.05;
+  while(mNext<ac.currentTime+.35){mstep(mNext);mNext+=sp}
+}
+function mstart(){
+  if(!mus)return;
+  if(!mact())return;
+  if(!mg){mg=ac.createGain();mg.gain.value=.16;mg.connect(ac.destination)}
+  mg.gain.cancelScheduledValues(ac.currentTime);mg.gain.setTargetAtTime(.16,ac.currentTime,.1);
+  if(!mTimer){mNext=ac.currentTime+.05;mTimer=setInterval(mtick,90)}
+}
+function mstop(){if(mTimer){clearInterval(mTimer);mTimer=null}if(mg&&ac)mg.gain.setTargetAtTime(0,ac.currentTime,.05)}
+function mrefresh(){if(mus)mstart();else mstop()}
+['pointerdown','keydown','touchstart'].forEach(ev=>addEventListener(ev,()=>{if(mus&&!mTimer)mstart()},{passive:true}));
+document.addEventListener('visibilitychange',()=>{if(document.hidden){mstop();if(ac&&ac.state==='running')ac.suspend()}else if(mus)mstart()});
 let st='menu',level='m',mode=1,pool=[],deck=[],P=[],bots=[],tkb=[],cd=0,t=0,best={},sound=true,cfg={n:1,T:5,surv:0,q:10,sync:1},rq=null,ros=[],dpr=Math.min(2,devicePixelRatio||1);
 const PC=['#ff5240','#4aa8ff'];
 try{best=JSON.parse(localStorage.getItem('cyfc')||'{}')}catch(e){}
-try{const o=JSON.parse(localStorage.getItem('cyfc_set')||'{}');if(o.ver===2&&o.level&&POOL[o.level])level=o.level;if(o.mode>=1&&o.mode<=4)mode=o.mode;['n','T','surv','q','sync'].forEach(k=>{if(Number.isFinite(o[k]))cfg[k]=o[k]});if(cfg.n!==2)cfg.n=1;if(typeof o.sound==='boolean')sound=o.sound}catch(e){}
-function saveSet(){try{localStorage.setItem('cyfc_set',JSON.stringify({ver:2,level,mode,n:cfg.n,T:cfg.T,surv:cfg.surv,q:cfg.q,sync:cfg.sync,sound}))}catch(e){}}
+try{const o=JSON.parse(localStorage.getItem('cyfc_set')||'{}');if(o.ver===2&&o.level&&POOL[o.level])level=o.level;if(o.mode>=1&&o.mode<=4)mode=o.mode;['n','T','surv','q','sync'].forEach(k=>{if(Number.isFinite(o[k]))cfg[k]=o[k]});if(cfg.n!==2)cfg.n=1;if(typeof o.sound==='boolean')sound=o.sound;if(typeof o.mus==='boolean')mus=o.mus}catch(e){}
+function saveSet(){try{localStorage.setItem('cyfc_set',JSON.stringify({ver:2,mus,level,mode,n:cfg.n,T:cfg.T,surv:cfg.surv,q:cfg.q,sync:cfg.sync,sound}))}catch(e){}}
 function rs(p){const r=p.stg.getBoundingClientRect();p.W=r.width;p.H=r.height;p.cv.width=Math.max(1,r.width*dpr);p.cv.height=Math.max(1,r.height*dpr)}
 function reset(p){Object.assign(p,{dist:0,speed:0,boost:0,slow:0,spin:0,shake:0,lane:1,laneX:1,qi:0,score:0,combo:0,ok:0,wrong:[],gates:[],fin:0,lastLane:-1,bots:[],tl:0,lock:0,touched:0,streak:0,lives:3,out:0,outT:0,maxc:0,nb:0,rb:0})}
 function mk(i){const el=document.createElement('section');el.className='pn';
@@ -269,7 +318,7 @@ function menu(){const ch=(a,v,k)=>a.map(x=>`<button class="chip${x[0]===v?' on':
  const n3=SA.filter(a=>a[1]).length,n4=SA.filter(a=>a[2]).length,n12=POOL[level].length,cn={1:n12,2:n12,3:n3,4:n4};
  $('md').innerHTML=MD.map(m=>`<button class="chip${m[0]===mode?' on':''}" data-m="${m[0]}">${m[1]} <small style="opacity:.75">(${cn[m[0]]} từ)</small></button>`).join('');$('mdd').textContent=MD.find(m=>m[0]===mode)[2]+' · có '+cn[mode]+' câu khác nhau.';$('lvg').style.opacity=mode>2?.4:1;$('lvn').textContent=mode>2?'(chỉ dùng cho chế độ 1 và 2)':'';$('lvd').textContent=LV.find(l=>l[0]===level)[2]+'.';$('ru').innerHTML=ch(RU,cfg.surv,'r');$('qc').innerHTML=ch(QC,cfg.q,'q');$('ru').parentNode.style.display=cfg.n>1?'none':'';$('sy').innerHTML=ch(SY,cfg.sync,'y');$('sy').parentNode.style.display=cfg.n>1?'':'none';
  const all=new Set([...POOL.m.map(x=>x[0]),...ALLW]).size;$('stt').innerHTML=`📊 Tổng cộng <b>${POOL.m.length}</b> thành ngữ có giải nghĩa (3 chữ ${POOL.a.length} · HSK 6 ${POOL.b.length} · HSK 7–9 ${POOL.c.length} · mở rộng ${POOL.n.length}) · ${n3} có đồng nghĩa · ${n4} có trái nghĩa`;$('np').innerHTML=ch(NP,cfg.n,'n');$('tm').innerHTML=ch(TM,cfg.T,'t');
- $('lv').parentNode.style.display=mode>2?'none':'';const b=best[bk()];$('bs').textContent=cfg.n>1?(cfg.sync?'2 người, câu chung: cùng một câu hỏi, ai bấm trước thì cả hai chuyển sang câu mới. Mỗi người 5 mạng – trả lời đúng thì đối thủ mất 1 mạng, trả lời sai (hoặc hết giờ) thì bạn mất 1 mạng, hết mạng là thua!':'2 người, câu riêng: mỗi người một nhịp. Mỗi người 5 mạng – trả lời đúng thì đối thủ mất 1 mạng, trả lời sai (hoặc hết giờ) thì bạn mất 1 mạng, hết mạng là thua; ai về đích trước cũng thắng.'):b?'Kỷ lục: '+b+' điểm':'Mỗi chặng gồm '+N+' câu – về đích trước 3 đối thủ.';$('snd').textContent='Âm thanh: '+(sound?'bật':'tắt');saveSet()}
+ $('lv').parentNode.style.display=mode>2?'none':'';const b=best[bk()];$('bs').textContent=cfg.n>1?(cfg.sync?'2 người, câu chung: cùng một câu hỏi, ai bấm trước thì cả hai chuyển sang câu mới. Mỗi người 5 mạng – trả lời đúng thì đối thủ mất 1 mạng, trả lời sai (hoặc hết giờ) thì bạn mất 1 mạng, hết mạng là thua!':'2 người, câu riêng: mỗi người một nhịp. Mỗi người 5 mạng – trả lời đúng thì đối thủ mất 1 mạng, trả lời sai (hoặc hết giờ) thì bạn mất 1 mạng, hết mạng là thua; ai về đích trước cũng thắng.'):b?'Kỷ lục: '+b+' điểm':'Mỗi chặng gồm '+N+' câu – về đích trước 3 đối thủ.';$('snd').textContent='Hiệu ứng: '+(sound?'bật':'tắt');$('mus').textContent='Nhạc nền: '+(mus?'bật':'tắt');saveSet()}
 $('lv').onclick=e=>{const l=e.target.dataset.l;if(l){level=l;menu()}};
 $('md').onclick=e=>{const m=e.target.dataset.m;if(m){mode=+m;menu()}};
 $('sy').onclick=e=>{const v=e.target.dataset.y;if(v!==undefined){cfg.sync=+v;menu()}};
@@ -278,7 +327,7 @@ $('ru').onclick=e=>{const v=e.target.dataset.r;if(v!==undefined){cfg.surv=+v;men
 $('np').onclick=e=>{const n=e.target.dataset.n;if(n){cfg.n=+n;menu()}};
 $('tm').onclick=e=>{const v=e.target.dataset.t;if(v){cfg.T=+v;menu()}};
 $('quit').onclick=()=>{if(st==='play')finish(undefined,true)};
-$('snd').onclick=()=>{sound=!sound;menu()};
+$('snd').onclick=()=>{sound=!sound;menu()};$('mus').onclick=()=>{mus=!mus;mrefresh();menu();saveSet()};
 $('go').onclick=()=>{beep(520,.1);start()};$('again').onclick=start;
 $('home').onclick=()=>{st='menu';$('cd').textContent='';setup(1);$('end').hidden=true;$('menu').hidden=false;menu()};
 addEventListener('keydown',e=>{if(st!=='play')return;const k=e.key.toLowerCase(),m={a:[0,0],s:[0,1],d:[0,2],f:[0,3],h:[1,0],j:[1,1],k:[1,2],l:[1,3]}[k];
